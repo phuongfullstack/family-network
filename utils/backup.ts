@@ -28,7 +28,7 @@ export const validatePeople = (people: unknown): string[] => {
     if (p.spouseIds !== undefined && !(Array.isArray(p.spouseIds) && p.spouseIds.every((s) => typeof s === 'string'))) {
       problems.push(`Thành viên "${key}": danh sách vợ/chồng không hợp lệ.`);
     }
-    if (p.burial !== undefined && (typeof p.burial !== 'object' || (p.burial.location !== undefined && !isValidLatLng(p.burial.location)))) {
+    if (p.burial !== undefined && (p.burial === null || typeof p.burial !== 'object' || (p.burial.location !== undefined && !isValidLatLng(p.burial.location)))) {
       problems.push(`Thành viên "${key}": thông tin mộ phần không hợp lệ.`);
     }
     if (p.worship !== undefined && typeof p.worship !== 'object') problems.push(`Thành viên "${key}": thông tin thờ tự không hợp lệ.`);
@@ -39,7 +39,7 @@ export const validatePeople = (people: unknown): string[] => {
     if (p.homes !== undefined && !(Array.isArray(p.homes) && p.homes.every((h) => h && typeof h.address === 'string' && (h.location === undefined || isValidLatLng(h.location))))) {
       problems.push(`Thành viên "${key}": địa chỉ nhà không hợp lệ.`);
     }
-    if (p.contact !== undefined && (typeof p.contact !== 'object' || (p.contact.phones !== undefined && !Array.isArray(p.contact.phones)) || (p.contact.socials !== undefined && !Array.isArray(p.contact.socials)))) {
+    if (p.contact !== undefined && (p.contact === null || typeof p.contact !== 'object' || (p.contact.phones !== undefined && !Array.isArray(p.contact.phones)) || (p.contact.socials !== undefined && !Array.isArray(p.contact.socials)))) {
       problems.push(`Thành viên "${key}": thông tin liên hệ không hợp lệ.`);
     }
   });

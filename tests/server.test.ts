@@ -3,7 +3,8 @@ import { createApp, CSRF_HEADER } from '../server/app';
 import { loadConfig } from '../server/config';
 import { openDatabase } from '../server/nodeDb';
 import type { Mail } from '../server/mailer';
-import { FamilyTreeData, Gender } from '../types';
+import { FamilyTreeData, Gender, PlaceKind } from '../types';
+import { createBackup, parseBackup } from '../utils/backup';
 import { diffTrees } from '../utils/changes';
 import { addPerson, removePerson, updatePerson } from '../utils/treeOps';
 import { familyData } from './fixtures';
@@ -336,6 +337,118 @@ describe('families', () => {
     const again = await change(admin, await tree(), (d) => updatePerson(d, 'mo', { bio: 'lần hai' }));
     await change(admin, await tree(), (d) => updatePerson(d, 'mo', { bio: 'lần ba' }));
     expect((await admin.post(path(`/history/${again.body.version}/revert`))).status).toBe(409);
+  });
+});
+
+describe('nested person validation', () => {
+  const fields = ['contact', 'burial'] as const;
+  const operations = ['create', 'update', 'restore', 'propose'] as const;
+
+  it.each(fields.flatMap((field) => operations.map((operation) => ({ field, operation }))))(
+    'rejects null $field on $operation without changing stored state',
+    async ({ field, operation }) => {
+      const { env, admin, path, tree, join } = await familySetup();
+      try {
+        const author = operation === 'propose' ? await join('proposal@example.com', 'viewer') : admin;
+        const base = await tree();
+        const invalid = { ...base.data.people.con, [field]: null };
+        const data = { ...base.data, people: { ...base.data.people, con: invalid } };
+        const changes = { people: { con: invalid, conGai: null }, places: {} };
+        const snapshot = () => ({
+          families: env.db.prepare('SELECT * FROM families ORDER BY id').all(),
+          memberships: env.db.prepare('SELECT * FROM memberships ORDER BY family_id, user_id').all(),
+          changes: env.db.prepare('SELECT * FROM changes ORDER BY id').all(),
+          proposals: env.db.prepare('SELECT * FROM proposals ORDER BY id').all(),
+          blobs: env.db.prepare('SELECT * FROM blobs ORDER BY id, seq').all(),
+        });
+        const before = snapshot();
+        const sent = env.sent.length;
+        const result = operation === 'create'
+          ? await admin.post('/api/families', { name: 'Invalid nested data', data })
+          : operation === 'restore'
+            ? await admin.put(path('/data'), { data })
+            : await author.post(path(operation === 'update' ? '/changes' : '/proposals'), { baseVersion: base.version, changes });
+
+        expect(snapshot()).toEqual(before);
+        expect(await tree()).toEqual(base);
+        expect(env.sent).toHaveLength(sent);
+        expect(result.status).toBe(400);
+        expect(result.body).toMatchObject({ code: 'invalid_data' });
+        expect(result.body.problems).toContain(`Thành viên "con": ${field === 'contact' ? 'thông tin liên hệ' : 'thông tin mộ phần'} không hợp lệ.`);
+      } finally {
+        env.db.close();
+      }
+    },
+  );
+
+  it('keeps valid nested data working through create, update, backup restore and proposal approval', async () => {
+    const env = setup();
+    try {
+      const admin = await signIn(env, 'nested@example.com');
+      const data = familyData();
+      data.people.con = {
+        ...data.people.con,
+        contact: { phones: [{ number: '0900000000' }], email: 'sample@example.invalid' },
+        burial: { location: { lat: 0, lng: 0 }, plot: 'Sample' },
+      };
+      const created = await admin.post('/api/families', { name: 'Valid nested data', data });
+      expect(created.status).toBe(201);
+      const path = `/api/families/${created.body.family.id}`;
+      expect(created.body.data).toEqual(data);
+
+      const empty = { ...data.people.con, contact: {}, burial: {} };
+      const updated = await admin.post(`${path}/changes`, { baseVersion: 1, changes: { people: { con: empty }, places: {} } });
+      expect(updated.status).toBe(200);
+      expect(updated.body.version).toBe(2);
+      expect((await admin.get(path)).body.data.people.con).toEqual(empty);
+
+      const restored = await admin.put(`${path}/data`, { data: parseBackup(createBackup(data)) });
+      expect(restored.status).toBe(200);
+      expect(restored.body.version).toBe(3);
+      expect((await admin.get(path)).body.data).toEqual(data);
+
+      const { contact: _contact, burial: _burial, ...omitted } = data.people.con;
+      const proposed = await admin.post(`${path}/proposals`, { baseVersion: 3, changes: { people: { con: omitted }, places: {} } });
+      expect(proposed.status).toBe(201);
+      expect((await admin.get(path)).body.family.version).toBe(3);
+      const approved = await admin.post(`${path}/proposals/${proposed.body.proposal.id}/approve`);
+      expect(approved.status).toBe(200);
+      expect(approved.body.version).toBe(4);
+      expect((await admin.get(path)).body.data.people.con).toEqual(omitted);
+    } finally {
+      env.db.close();
+    }
+  });
+
+  it.each(['update', 'propose'] as const)('keeps person and place deletion tombstones on %s', async (operation) => {
+    const { env, admin, path, tree, join } = await familySetup();
+    try {
+      const author = operation === 'propose' ? await join('delete@example.com', 'viewer') : admin;
+      const base = await tree();
+      const place = { id: 'unused', name: 'Sample cemetery', kind: PlaceKind.Cemetery };
+      expect((await admin.post(path('/changes'), { baseVersion: base.version, changes: { people: {}, places: { unused: place } } })).status).toBe(200);
+      const version = (await tree()).version;
+      const changes = { people: { conGai: null }, places: { unused: null } };
+      const submitted = await author.post(path(operation === 'update' ? '/changes' : '/proposals'), { baseVersion: version, changes });
+      let result = submitted;
+      if (operation === 'propose') {
+        expect(submitted.status).toBe(201);
+        expect((await tree()).version).toBe(version);
+        result = await admin.post(path(`/proposals/${submitted.body.proposal.id}/approve`));
+      }
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ version: version + 1, changes });
+      const after = await tree();
+      expect(after.version).toBe(version + 1);
+      expect(after.data.people.conGai).toBeUndefined();
+      expect(after.data.places.unused).toBeUndefined();
+      expect(after.data.rootId).toBe(base.data.rootId);
+      const entry = (await admin.get(path(`/history/${after.version}`))).body.entry;
+      expect(entry.changes).toEqual(changes);
+      expect(entry.previous).toEqual({ people: { conGai: base.data.people.conGai }, places: { unused: place } });
+    } finally {
+      env.db.close();
+    }
   });
 });
 

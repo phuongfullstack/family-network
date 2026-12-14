@@ -172,6 +172,35 @@ describe('backup reminder', () => {
 });
 
 describe('backup files', () => {
+  const nestedFields = [
+    ['contact', 'thông tin liên hệ'],
+    ['burial', 'thông tin mộ phần'],
+  ] as const;
+
+  it.each(nestedFields)('rejects explicit null %s with a validation problem', (field, label) => {
+    expect(validatePeople({ a: { id: 'a', name: 'A', gender: Gender.Male, [field]: null } })).toEqual([
+      `Thành viên "a": ${label} không hợp lệ.`,
+    ]);
+  });
+
+  it.each(nestedFields)('rejects null %s in raw and wrapped backups with a readable error', (field, label) => {
+    const data = { people: { a: { id: 'a', name: 'A', gender: Gender.Male, [field]: null } }, places: {}, rootId: 'a' };
+    for (const backup of [data, { format: 'gia-pha-backup', version: SCHEMA_VERSION, data }]) {
+      expect(() => parseBackup(JSON.stringify(backup))).toThrow(`Thành viên "a": ${label} không hợp lệ.`);
+    }
+  });
+
+  it.each([
+    {},
+    { contact: undefined, burial: undefined },
+    { contact: {}, burial: {} },
+    { contact: { phones: [{ number: '0900000000' }], email: 'sample@example.invalid' }, burial: { location: { lat: 0, lng: 0 }, plot: 'Sample' } },
+  ])('keeps valid optional contact and burial data round-trippable: %j', (fields) => {
+    const data = { people: { a: person('a', Gender.Male, fields) }, places: {}, rootId: 'a' };
+    expect(validatePeople(data.people)).toEqual([]);
+    expect(parseBackup(createBackup(data))).toEqual(JSON.parse(JSON.stringify(data)));
+  });
+
   it('round-trips the tree', () => {
     const data = familyData();
     const restored = parseBackup(createBackup(data));
