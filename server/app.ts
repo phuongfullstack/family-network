@@ -48,6 +48,7 @@ const token = z.string().min(16).max(200);
 const role = z.enum(['admin', 'editor', 'viewer'], { message: 'Vai trò không hợp lệ.' });
 const branches = z.array(z.string().trim().min(1).max(100)).max(50).nullish();
 const version = z.number().int().min(0);
+const pageInteger = z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
 /** Either the email and the typed code, or the token from the link in the same email. */
 const codeOrLink = z.object({ email: email.optional(), code: code.optional(), token: token.optional() });
 const hasCodeOrLink = [(b: z.infer<typeof codeOrLink>) => !!b.token || !!(b.email && b.code), 'Hãy nhập email và mã gồm 6 chữ số.'] as const;
@@ -379,8 +380,12 @@ export const createApp = (deps: AppDeps) => {
   app.get('/api/families/:id/history', (c) => {
     const familyId = c.req.param('id');
     requireMember(c, familyId);
-    const before = Number(c.req.query('before')) || Number.MAX_SAFE_INTEGER;
-    const max = Math.min(Number(c.req.query('limit')) || 50, 200);
+    const pagination = z.object({ before: pageInteger, limit: pageInteger }).safeParse({
+      before: c.req.query('before'), limit: c.req.query('limit'),
+    });
+    if (!pagination.success) throw new ApiError(400, 'bad_request', 'Tham số phân trang không hợp lệ.');
+    const before = pagination.data.before ?? Number.MAX_SAFE_INTEGER;
+    const max = Math.min(pagination.data.limit ?? 50, 200);
     return c.json({ history: families.listHistory(db, familyId, before, max) });
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp, CSRF_HEADER } from '../server/app';
 import { loadConfig } from '../server/config';
 import { openDatabase } from '../server/nodeDb';
@@ -336,6 +336,62 @@ describe('families', () => {
     const again = await change(admin, await tree(), (d) => updatePerson(d, 'mo', { bio: 'lần hai' }));
     await change(admin, await tree(), (d) => updatePerson(d, 'mo', { bio: 'lần ba' }));
     expect((await admin.post(path(`/history/${again.body.version}/revert`))).status).toBe(409);
+  });
+});
+
+describe('history pagination', () => {
+  let family: Awaited<ReturnType<typeof familySetup>>;
+
+  beforeAll(async () => {
+    family = await familySetup();
+    for (let i = 0; i < 204; i += 1) {
+      const edited = await family.change(family.admin, await family.tree(), (data) => updatePerson(data, 'con', { bio: `Entry ${i}` }));
+      expect(edited.status).toBe(200);
+    }
+  });
+
+  afterAll(() => { family.env.db.close(); });
+
+  it.each(['limit', 'before'].flatMap((parameter) =>
+    ['0', '-1', '1.5', 'NaN', 'Infinity', 'invalid', '', '9007199254740992'].map((value) => ({ parameter, value })),
+  ))('rejects $parameter=$value without changing the family or history', async ({ parameter, value }) => {
+    const before = await family.tree();
+    const rows = family.env.db.prepare('SELECT * FROM changes ORDER BY id').all();
+    const result = await family.admin.get(family.path(`/history?${parameter}=${encodeURIComponent(value)}`));
+    expect(await family.tree()).toEqual(before);
+    expect(family.env.db.prepare('SELECT * FROM changes ORDER BY id').all()).toEqual(rows);
+    expect(result.status).toBe(400);
+    expect(result.body.code).toBe('bad_request');
+  });
+
+  it.each([
+    ['', 50], ['?limit=1', 1], ['?limit=200', 200], ['?limit=201', 200], ['?limit=9007199254740991', 200],
+  ] as const)('bounds the history page for %s to %i entries', async (query, count) => {
+    const result = await family.admin.get(family.path(`/history${query}`));
+    expect(result.status).toBe(200);
+    expect(result.body.history).toHaveLength(count);
+    expect(result.body.history[0].version).toBe(205);
+  });
+
+  it('uses an exclusive cursor to return every entry once in descending order', async () => {
+    const versions: number[] = [];
+    let before = Number.MAX_SAFE_INTEGER;
+    while (true) {
+      const result = await family.admin.get(family.path(`/history?limit=100&before=${before}`));
+      expect(result.status).toBe(200);
+      const page = result.body.history as { version: number }[];
+      if (page.length === 0) break;
+      versions.push(...page.map((entry) => entry.version));
+      before = page[page.length - 1].version;
+    }
+    expect(versions).toEqual(Array.from({ length: 205 }, (_, index) => 205 - index));
+  });
+
+  it('keeps pagination behind family membership checks', async () => {
+    const anonymous = browser(family.env.app);
+    expect((await anonymous.get(family.path('/history?limit=-1'))).status).toBe(401);
+    const outsider = await signIn(family.env, 'pagination-outsider@example.com');
+    expect((await outsider.get(family.path('/history?limit=-1'))).status).toBe(404);
   });
 });
 
