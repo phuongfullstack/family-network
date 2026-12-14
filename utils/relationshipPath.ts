@@ -45,26 +45,30 @@ export const findRelationshipPath = (people: People, fromId: string, toId: strin
 
   const childrenOf = childrenIndex(people);
 
-  // Dijkstra over family links. A marriage costs slightly more than a parent/child link, so
-  // among equally short chains the one through blood relatives (common ancestors) wins.
-  const cost = (kind: EdgeKind) => (kind === 'spouse' ? 1.01 : 1);
-  const dist = new Map<string, number>([[fromId, 0]]);
+  // Breadth-first, one ring of links at a time, so no chain can be longer than the shortest one.
+  // Within a ring each person keeps the link needing the fewest marriages, and those people are
+  // expanded first, so among equally short chains the one through blood relatives wins.
+  const marriages = new Map<string, number>([[fromId, 0]]);
   const previous = new Map<string, { from: string; label: string }>();
-  const done = new Set<string>();
-  while (true) {
-    let current: string | null = null;
-    dist.forEach((d, id) => { if (!done.has(id) && (current === null || d < dist.get(current)!)) current = id; });
-    if (current === null || current === toId) break;
-    done.add(current);
-    for (const next of neighbours(people, childrenOf, current, true)) {
-      const d = dist.get(current)! + cost(next.kind);
-      if (d < (dist.get(next.id) ?? Infinity)) {
-        dist.set(next.id, d);
-        previous.set(next.id, { from: current, label: next.label });
+  const settled = new Set<string>([fromId]); // reached in this ring or an earlier one
+  let ring = [fromId];
+  while (ring.length > 0 && !previous.has(toId)) {
+    const found: string[] = [];
+    for (const id of ring) {
+      for (const next of neighbours(people, childrenOf, id, true)) {
+        if (settled.has(next.id)) continue;
+        const count = marriages.get(id)! + (next.kind === 'spouse' ? 1 : 0);
+        const best = marriages.get(next.id);
+        if (best === undefined) found.push(next.id);
+        else if (count >= best) continue;
+        marriages.set(next.id, count);
+        previous.set(next.id, { from: id, label: next.label });
       }
     }
+    found.forEach((id) => settled.add(id));
+    ring = found.sort((a, b) => marriages.get(a)! - marriages.get(b)!);
   }
-  if (!dist.has(toId)) return null;
+  if (!previous.has(toId)) return null;
   const steps: PathStep[] = [];
   for (let id: string | undefined = toId; id; id = previous.get(id)?.from) {
     steps.unshift({ id, label: previous.get(id)?.label });

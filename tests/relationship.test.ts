@@ -103,6 +103,99 @@ describe('findRelationshipPath', () => {
     expect(['ongNgoai', 'baNgoai']).toContain(ids[2]);
     expect(findRelationshipPath(people, 'con', 'nobody')).toBeNull();
   });
+
+  /** Two chains from `a` to `b`: `marriages` marriage links, or `blood` links up a line of fathers. */
+  const twoChains = (marriages: number, blood: number): People => {
+    const list: People = { a: person('a', Gender.Male), b: person('b', Gender.Male) };
+    const link = (length: number, prefix: string, join: (from: string, to: string) => void) => {
+      let from = 'a';
+      for (let i = 1; i <= length; i++) {
+        const to = i === length ? 'b' : `${prefix}${i}`;
+        list[to] ??= person(to, Gender.Male);
+        join(from, to);
+        from = to;
+      }
+    };
+    link(marriages, 's', (from, to) => {
+      list[from].spouseIds = [...(list[from].spouseIds ?? []), to];
+      list[to].spouseIds = [...(list[to].spouseIds ?? []), from];
+    });
+    link(blood, 'f', (from, to) => { list[from].fatherId = to; });
+    return list;
+  };
+
+  it.each([['a', 'b'], ['b', 'a']])('takes the shorter chain from %s to %s however many marriages it has', (from, to) => {
+    const path = findRelationshipPath(twoChains(101, 102), from, to)!;
+    expect(path).toHaveLength(102);
+    expect(path[1].id.startsWith('s')).toBe(true);
+  });
+
+  it('prefers the chain with fewer marriages when both are as long', () => {
+    const path = findRelationshipPath(twoChains(3, 3), 'a', 'b')!;
+    expect(path.map((s) => s.id)).toEqual(['a', 'f1', 'f2', 'b']);
+  });
+
+  it('follows adoption links and labels them', () => {
+    const adopted: People = {
+      a: person('a', Gender.Female, { adoptiveMotherId: 'm' }),
+      m: person('m', Gender.Female),
+      k: person('k', Gender.Male, { fatherId: 'nobody', adoptiveMotherId: 'm' }),
+    };
+    expect(findRelationshipPath(adopted, 'a', 'k')).toEqual([
+      { id: 'a', label: undefined }, { id: 'm', label: 'mẹ nuôi' }, { id: 'k', label: 'con trai nuôi' },
+    ]);
+  });
+
+  it('ends on cyclic links and returns null for unconnected people', () => {
+    const looped: People = {
+      a: person('a', Gender.Male, { fatherId: 'b' }),
+      b: person('b', Gender.Male, { fatherId: 'a' }),
+      z: person('z', Gender.Male),
+    };
+    expect(findRelationshipPath(looped, 'a', 'z')).toBeNull();
+    expect(findRelationshipPath(looped, 'a', 'b')!.map((s) => s.id)).toEqual(['a', 'b']);
+  });
+
+  it('matches an exhaustive search on random small families', () => {
+    let seed = 11;
+    const random = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    for (let round = 0; round < 300; round++) {
+      const ids = Array.from({ length: 3 + random(6) }, (_, i) => `p${i}`);
+      const list: People = Object.fromEntries(ids.map((id) => [id, person(id, Gender.Male)]));
+      const links = new Map<string, boolean>(); // "x|y" → whether the link is a marriage
+      for (let i = random(12); i > 0; i--) {
+        const x = ids[random(ids.length)];
+        const y = ids[random(ids.length)];
+        if (x === y || links.has(`${x}|${y}`)) continue;
+        const married = random(2) === 0;
+        if (married) {
+          list[x].spouseIds = [...(list[x].spouseIds ?? []), y];
+          list[y].spouseIds = [...(list[y].spouseIds ?? []), x];
+        } else if (!list[x].fatherId) list[x].fatherId = y;
+        else continue;
+        links.set(`${x}|${y}`, married).set(`${y}|${x}`, married);
+      }
+
+      // Best [steps, marriages] over every chain that visits nobody twice.
+      let best: [number, number] | null = null;
+      const walk = (at: string, visited: Set<string>, marriages: number) => {
+        if (at === 'p1') {
+          const found: [number, number] = [visited.size - 1, marriages];
+          if (!best || found[0] < best[0] || (found[0] === best[0] && found[1] < best[1])) best = found;
+          return;
+        }
+        ids.forEach((next) => {
+          const married = links.get(`${at}|${next}`);
+          if (married !== undefined && !visited.has(next)) walk(next, new Set([...visited, next]), marriages + Number(married));
+        });
+      };
+      walk('p0', new Set(['p0']), 0);
+
+      const path = findRelationshipPath(list, 'p0', 'p1');
+      const got = path && [path.length - 1, path.slice(1).filter((s, i) => links.get(`${path[i].id}|${s.id}`)).length];
+      expect(got, `round ${round}: ${JSON.stringify(list)}`).toEqual(best);
+    }
+  });
 });
 
 describe('generations and the founder', () => {

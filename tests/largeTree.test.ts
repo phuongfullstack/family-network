@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Gender, People, Person } from '../types';
 import { buildFamilyGraph, NODE_WIDTH } from '../utils/layout';
 import { buildConnectors } from '../utils/connectors';
-import { getGenerations, pickRootId } from '../utils/relationshipPath';
+import { findRelationshipPath, getGenerations, pickRootId } from '../utils/relationshipPath';
 import { computeFamilyRoles } from '../utils/familyRoles';
 import { familyPeople } from './fixtures';
 
@@ -45,6 +45,8 @@ describe('large trees', () => {
     expect(time(() => getGenerations(people, rootId))).toBeLessThan(1500);
     expect(time(() => computeFamilyRoles(people, rootId))).toBeLessThan(1500);
     expect(time(() => pickRootId(people))).toBeLessThan(1500);
+    const youngest = `p${Object.keys(people).length}`;
+    expect(time(() => findRelationshipPath(people, youngest, rootId))).toBeLessThan(1500);
   });
 
   it('places every person without overlapping cards in a row', () => {
