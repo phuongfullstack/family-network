@@ -16,6 +16,7 @@ npm test             # Vitest (cả máy chủ, trên SQLite trong bộ nhớ)
 npm run build        # typecheck + build ứng dụng ra dist/
 npm run build:all    # cộng máy chủ ra dist-server/; chạy bằng npm start
 npm run preview      # xem bản build (có service worker)
+npm run test:worker  # Worker + Durable Object trên runtime Cloudflare cục bộ (cần npm run build trước)
 ```
 
 Không chạy `server:dev` thì app vẫn chạy bình thường với gia phả trên máy (như trên GitHub Pages).

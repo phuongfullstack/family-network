@@ -22,3 +22,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run server:build
+      # Worker + Durable Object on the local Cloudflare runtime; uses the build above.
+      - run: npm run test:worker
+        env:
+          WRANGLER_SEND_METRICS: 'false'

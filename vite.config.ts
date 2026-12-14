@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { defineConfig, Plugin } from 'vite';
+import { configDefaults } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 /** Files copied from public/ that the offline app needs (the build's own files are added automatically). */
@@ -39,6 +40,8 @@ export default defineConfig({
     proxy: { '/api': 'http://127.0.0.1:8787' },
   },
   plugins: [react(), serviceWorker()],
+  // Tests on the Cloudflare runtime need a build first: `npm run test:worker`.
+  test: { exclude: [...configDefaults.exclude, 'tests/worker/**'] },
   // Leaflet is only reached through a lazy import; pre-bundle it at startup so opening the
   // map the first time doesn't make Vite re-optimize and reload the page.
   optimizeDeps: {

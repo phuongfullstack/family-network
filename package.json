@@ -34,6 +34,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p server/worker",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:worker": "vitest run --config vitest.worker.config.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "server:dev": "tsx watch server/index.ts --dev",
